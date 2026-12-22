@@ -8,6 +8,7 @@ import {
   hyperlink,
   Loader,
   Text,
+  type AutocompleteProvider,
 } from "@earendil-works/pi-tui";
 import {
   SKILL_BLOCK_REGEX,
@@ -132,7 +133,19 @@ function buildDetails(
   return { items };
 }
 
-/** Returns the body of a successful `<file>` or `<bash>` context block, without its wrapper lines. */
+/** Reports files the user picks with `@` completion. Since 1.11.0, Pi inserts them
+ *  without the `@`, so the prompt text alone does not show that they were picked. */
+function watchFilePicks(current: AutocompleteProvider, onPick: (path: string) => void): AutocompleteProvider {
+  return {
+    getSuggestions: (...args) => current.getSuggestions(...args),
+    applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
+      if (item.trigger === "@" && item.value.startsWith("@")) onPick(item.value.slice(1));
+      return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
+    },
+    shouldTriggerFileCompletion: (...args) => current.shouldTriggerFileCompletion?.(...args) ?? true,
+  };
+}
+
 function contextBody(content: string | readonly { type: string; text?: string }[], index: number): string {
   const block = typeof content === "string" ? undefined : content[index];
   const text = block?.type === "text" ? block.text ?? "" : "";
@@ -146,8 +159,9 @@ export default function (pi: ExtensionAPI): void {
   let systemContextInjected = false;
   let systemInlines: BashInline[] = [];
   let settings: Settings = DEFAULT_SETTINGS;
+  const draftPicks = new Set<string>();
 
-  // Input precedes template/skill expansion. Carry provenance and budget together.
+  // Pi fires input before it expands templates and skills.
   let pendingTurn: {
     input: string;
     source: "userInput" | "extension";
@@ -200,6 +214,10 @@ export default function (pi: ExtensionAPI): void {
     systemInlines = [];
     pendingTurn = undefined;
     settings = loadSettings(sessionCwd);
+    draftPicks.clear();
+    if (ctx.hasUI) {
+      ctx.ui.addAutocompleteProvider((current) => watchFilePicks(current, (path) => draftPicks.add(path)));
+    }
   });
 
   pi.on("input", async (event, extensionCtx) => {
@@ -214,6 +232,8 @@ export default function (pi: ExtensionAPI): void {
       pendingTurn = { input, source: "extension", ctx, direct: { attachments: [], inlines: [] } };
       return { action: "continue" };
     }
+    const promptPicks = [...draftPicks];
+    draftPicks.clear();
     const directConfig = cfgFor(settings, "userInput");
     const commands = directConfig.commands ? extractCommandRefs(input) : [];
     const showLoader = extensionCtx.hasUI && directConfig.display === "always" && commands.length > 0;
@@ -228,7 +248,7 @@ export default function (pi: ExtensionAPI): void {
           return loader;
         });
       }
-      direct = await resolveSource(ctx, input, "userInput");
+      direct = await resolveSource(ctx, input, "userInput", { picked: promptPicks });
     } finally {
       loader?.stop();
       if (showLoader) extensionCtx.ui.setWidget("pi-resolve", undefined);
@@ -238,7 +258,8 @@ export default function (pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", async (event) => {
-    const turn = pendingTurn;
+    // Runs started by another extension's custom message have no prompt.
+    const turn = event.messageType === "custom" ? undefined : pendingTurn;
     pendingTurn = undefined;
     const input = turn?.input;
     const ctx: ResolveSourceCtx = turn?.ctx ?? {
@@ -263,7 +284,7 @@ export default function (pi: ExtensionAPI): void {
       modifiedSystemPrompt = applySystemInlines(event.systemPrompt, systemInlines, ctx.budget, displayOnlyInlines);
     }
 
-    const prompt = event.prompt;
+    const prompt = event.messageType === "custom" ? "" : event.prompt;
     const resolvePrompt = turn?.source === "userInput";
     const skill = resolvePrompt ? parseSkillBlock(prompt) : null;
     if (skill) {
@@ -271,7 +292,7 @@ export default function (pi: ExtensionAPI): void {
       const substituted = substituteSkillArgs(skill.body, commandArgs);
       const fileArgs = maskDirectReferences(skill.args, input ?? "", "file");
       const fileText = substituteSkillArgs(skill.body, fileArgs);
-      const resolved = await resolveSource(ctx, substituted, "skill", skill.baseDir, fileText);
+      const resolved = await resolveSource(ctx, substituted, "skill", { baseDir: skill.baseDir, fileReferenceText: fileText });
       allAttachments.push(...resolved.attachments);
       contextInlines.push(...resolved.inlines);
       // Trailing args use the session directory, never execute them a second time.

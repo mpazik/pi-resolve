@@ -59,10 +59,17 @@ Use `@path/to/file` to attach a file, or several files in the same prompt:
 Check @src/parser.ts against @docs/style.md.
 ```
 
-The name after `@` must contain a **dot or slash**, not necessarily a file
-extension. `@README.md`, `@.gitignore`, and `@src/README` all work. Use
-`@./LICENSE` for a root-level extensionless file. Bare words such as `@LICENSE`
-and `@alice` are ignored to avoid treating mentions and tags as files.
+Files and directories you pick from Pi's `@` completion are attached too. Pi
+inserts them as plain paths, such as `src/parser.ts`, and pi-resolve attaches
+each path that is still in the prompt when you submit it. Plain paths that you
+type or paste are not attached. After you submit, picks are forgotten: a prompt
+recalled from history attaches only its `@` references.
+
+The rules below apply to references you type yourself. The name after `@` must
+contain a **dot or slash**, not necessarily a file extension. `@README.md`,
+`@.gitignore`, and `@src/README` all work. Use `@./LICENSE` for a root-level
+extensionless file. Bare words such as `@LICENSE` and `@alice` are ignored to
+avoid treating mentions and tags as files.
 
 Paths are relative to the project working directory. Absolute paths and `~/`
 paths also work. Escape spaces or brackets in filenames, for example

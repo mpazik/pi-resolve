@@ -191,13 +191,37 @@ export function extractCommandRefs(text: string): CommandRef[] {
   return out;
 }
 
+/** Extract paths that Pi's `@` file completion inserted, in `text` as plain or
+ *  double-quoted paths. A path only counts as a whole: `docs/` is not picked in
+ *  `docs/guide.md`. Skips code spans/fences and commands, like typed references. */
+export function extractPickedFileRefs(text: string, picked: Iterable<string>): FileRef[] {
+  const ranges = [
+    ...buildCodeRanges(text),
+    ...extractCommandRefs(text).map(({ index, fullMatch }): [number, number] => [index, index + fullMatch.length]),
+  ];
+  const out: FileRef[] = [];
+  for (const value of picked) {
+    const path = value.replace(/^"(.*)"$/, "$1");
+    for (let index = text.indexOf(value); index !== -1; index = text.indexOf(value, index + value.length)) {
+      const before = text.slice(0, index);
+      const after = text.slice(index + value.length);
+      if (/[\p{L}\p{N}_/\\.~@+*$%#&-]$/u.test(before) || /^\.*[\p{L}\p{N}_/\\~@+*$%#&-]/u.test(after)) continue;
+      if (!isInsideCode(index, ranges)) out.push({ index, fullMatch: value, path });
+    }
+  }
+  return out;
+}
+
 type ReferenceCandidate =
   | (FileRef & { kind: "file" })
   | (CommandRef & { kind: "command" });
 
-export function referenceCandidates(text: string, fileText = text): ReferenceCandidate[] {
+export function referenceCandidates(
+  text: string, fileText = text, picked: Iterable<string> = [],
+): ReferenceCandidate[] {
   return [
     ...extractFileReferenceMatches(fileText).map((reference) => ({ kind: "file" as const, ...reference })),
+    ...extractPickedFileRefs(fileText, picked).map((reference) => ({ kind: "file" as const, ...reference })),
     ...extractCommandRefs(text).map((reference) => ({ kind: "command" as const, ...reference })),
   ].sort((left, right) => left.index - right.index);
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { createResolverHarness } from "./fixtures/resolver.mock.ts";
+import { createPromptEditor } from "./fixtures/editor.mock.ts";
 import { createWorkspace, readFileEffects } from "./fixtures/workspace.mock.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -33,7 +34,7 @@ async function assertSummary(input: {
   assert.ok(renderer);
   // Test row content and spacing, not terminal color selection.
   const theme = { fg: (_color: string, text: string) => text, inverse: (text: string) => text } as Theme;
-  const component = renderer(message, { expanded: input.expanded ?? false, outputPad: 0 }, theme);
+  const component = renderer(message, { expanded: input.expanded ?? false, outputPad: 0, keyText: () => "", keyHint: () => "" }, theme);
   assert.deepEqual({
     items: message.details.items.map((item: SummaryItem) => ({
       ...item, ...(item.path && { path: item.path.replaceAll(workspace.root, "<cwd>") }),
@@ -133,6 +134,67 @@ async function assertLoadedPolicy(input: { global: string; project: string; text
     else process.env.PI_CODING_AGENT_DIR = previous;
   }
 }
+
+type PromptEditor = Awaited<ReturnType<typeof createPromptEditor>>;
+
+async function assertPickedFiles(input: {
+  files: Record<string, string>; prompts: ((editor: PromptEditor) => Promise<void>)[];
+}, expected: { text: string; context: string[] }[]) {
+  await using workspace = await createWorkspace({ files: input.files });
+  const resolver = createResolverHarness();
+  const editor = await createPromptEditor(workspace);
+  await resolver.start(workspace.root, editor.ui);
+  const turns = [];
+  for (const write of input.prompts) {
+    await write(editor);
+    const text = editor.submit();
+    await resolver.handlers.get("input")!({ text }, { hasUI: false });
+    const result = await resolver.handlers.get("before_agent_start")!({ prompt: text, systemPrompt: "" });
+    turns.push({ text, context: (result?.message.content ?? []).map((block: { text: string }) => block.text) });
+  }
+  assert.deepEqual(turns, expected);
+}
+
+describe("Files picked with @ completion", () => {
+  test("picked files in a folder, without an extension, or with spaces are attached and stay plain paths", () =>
+    assertPickedFiles({ files: { "docs/guide.md": "GUIDE", "LICENSE": "MIT", "My Notes.md": "NOTES" }, prompts: [async (editor) => {
+      editor.type("Check ");
+      await editor.pick("@guide");
+      await editor.pick("@LICEN");
+      await editor.pick("@Notes");
+    }] }, [{
+      text: 'Check docs/guide.md LICENSE "My Notes.md"',
+      context: ['<file path="docs/guide.md">\nGUIDE\n</file>', '<file path="LICENSE">\nMIT\n</file>', '<file path="My Notes.md">\nNOTES\n</file>'],
+    }]));
+
+  test("picking a file inside a picked directory attaches only the file", () =>
+    assertPickedFiles({ files: { "docs/guide.md": "GUIDE", "docs/other.md": "OTHER" }, prompts: [async (editor) => {
+      await editor.pick("@docs");
+      await editor.pick("gui");
+    }] }, [{ text: "docs/guide.md", context: ['<file path="docs/guide.md">\nGUIDE\n</file>'] }]));
+
+  test("picked path that is changed, removed, or quoted as code is not attached", () =>
+    assertPickedFiles({ files: { "guide.md": "GUIDE", "notes.md": "NOTES", "plan.md": "PLAN" }, prompts: [async (editor) => {
+      await editor.pick("@guide");
+      editor.backspace(1);
+      editor.type(".bak ");
+      await editor.pick("@notes");
+      editor.backspace("notes.md ".length);
+      editor.type("`");
+      await editor.pick("@plan");
+      editor.backspace(1);
+      editor.type("`");
+    }] }, [{ text: "guide.md.bak `plan.md`", context: [] }]));
+
+  test("path typed by hand is not attached, also after a prompt that picked it", () =>
+    assertPickedFiles({ files: { "guide.md": "GUIDE" }, prompts: [
+      async (editor) => { await editor.pick("@guide"); },
+      async (editor) => { editor.type("see guide.md"); },
+    ] }, [
+      { text: "guide.md", context: ['<file path="guide.md">\nGUIDE\n</file>'] },
+      { text: "see guide.md", context: [] },
+    ]));
+});
 
 describe("Command loader", () => {
   test("typed command loader is shown and cleared on successful resolution", async (t) =>

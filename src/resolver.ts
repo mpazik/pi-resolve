@@ -344,12 +344,19 @@ async function resolveBatches<T>(
 }
 
 export async function resolveSource(
-  ctx: ResolveSourceCtx, text: string, source: Source, baseDir = ctx.cwd, fileText = text,
+  ctx: ResolveSourceCtx, text: string, source: Source,
+  options: {
+    baseDir?: string;
+    fileReferenceText?: string;
+    /** Pi's completion puts paths with spaces in double quotes; keep them here. */
+    picked?: Iterable<string>;
+  } = {},
 ): Promise<SourceResolution> {
+  const { baseDir = ctx.cwd, fileReferenceText = text, picked } = options;
   const attachments: FileAttachment[] = [];
   const inlines: BashInline[] = [];
   const config = cfgFor(ctx.settings, source);
-  const results = await resolveBatches(referenceCandidates(text, fileText), ctx.budget, async (candidate, remaining) => {
+  const results = await resolveBatches(referenceCandidates(text, fileReferenceText, picked), ctx.budget, async (candidate, remaining) => {
     if (candidate.kind === "file" && config.files) {
       const path = resolvePath(candidate.path, baseDir);
       if (ctx.seenFiles.has(path)) return;

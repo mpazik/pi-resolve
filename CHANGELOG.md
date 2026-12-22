@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Attach files and directories picked from Pi's `@` completion. Since 1.11.0, Pi
+  inserts them without the `@`, so they were no longer attached. The prompt
+  keeps the plain path.
+- Ignore references of an earlier prompt when another extension's message starts
+  a run.
+
 ## 0.1.1 (2026-11-02)
 
 - Add manual patch/minor releases with changelog-driven release notes and npm

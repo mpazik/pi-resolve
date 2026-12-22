@@ -7,7 +7,7 @@ import {
   SessionManager, SettingsManager, type CreateAgentSessionRuntimeFactory, type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import {
-  fauxAssistantMessage, fauxProvider, InMemoryCredentialStore, InMemoryModelsStore,
+  fauxAssistantMessage, fauxProvider, getCurrentSystemPrompt, getCurrentTools, InMemoryCredentialStore, InMemoryModelsStore,
   type Context, type FauxResponseStep,
 } from "@earendil-works/pi-ai";
 import piResolve from "../../src/pi-resolve.ts";
@@ -79,9 +79,9 @@ export async function createHarness(t: TestContext, options: {
   function queue(response: FauxResponseStep = fauxAssistantMessage("OK")) {
     faux.appendResponses([async (context, options, state, model) => {
       requests.push({
-        systemPrompt: context.systemPrompt,
+        systemPrompt: getCurrentSystemPrompt(context.messages),
         messages: structuredClone(context.messages),
-        tools: context.tools?.map(({ name, description, parameters }) => ({ name, description, parameters: structuredClone(parameters) })),
+        tools: getCurrentTools(context.messages).map(({ name, description, parameters }) => ({ name, description, parameters: structuredClone(parameters) })),
       });
       return typeof response === "function" ? response(context, options, state, model) : response;
     }]);
@@ -136,8 +136,9 @@ export async function createHarness(t: TestContext, options: {
   };
 }
 
+/** Pi sends the system prompt as a leading message. */
 export function contextTexts(context: Context): string[] {
-  return context.messages.flatMap((message) => typeof message.content === "string"
+  return context.messages.filter(({ role }) => role !== "system").flatMap((message) => typeof message.content === "string"
     ? [message.content]
     : message.content.flatMap((block) => block.type === "text" ? [block.text] : []));
 }

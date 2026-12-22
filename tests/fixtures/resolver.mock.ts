@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { TestContext } from "node:test";
 import { resolveSource, resolveReferencesForExtension, formatContext, type ResolveReferencesResult } from "../../src/resolver.ts";
 import { mergeSettings, validateSettings, type Limits, type Source } from "../../src/settings.ts";
-import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import piResolve, { RESOLVE_REFERENCES_EVENT, type ResolveReferencesRequest } from "../../src/pi-resolve.ts";
 import { createWorkspace, readFileEffects } from "./workspace.mock.ts";
 
@@ -273,8 +273,8 @@ export function createResolverHarness() {
     },
     on(name: string, handler: (...args: any[]) => Promise<any>) { handlers.set(name, handler); },
   } as unknown as ExtensionAPI);
-  async function start(cwd: string) {
-    await handlers.get("session_start")!({ type: "session_start", reason: "startup" }, { cwd });
+  async function start(cwd: string, ui?: Pick<ExtensionUIContext, "addAutocompleteProvider">) {
+    await handlers.get("session_start")!({ type: "session_start", reason: "startup" }, { cwd, hasUI: ui !== undefined, ui });
   }
   return {
     handlers,
