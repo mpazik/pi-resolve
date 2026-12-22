@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.2 (2026-12-22)
+
 - Attach files and directories picked from Pi's `@` completion. Since 1.11.0, Pi
   inserts them without the `@`, so they were no longer attached. The prompt
   keeps the plain path.
